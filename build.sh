@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Builds ntfy-android's fdroid release at the cfg.yml tag with patches/ applied, signed with the OTIUM release key, into build/out/.
+# Needs docker, OTIUM_RELEASE_KEYSTORE_B64 and OTIUM_RELEASE_KEYSTORE_PASSWORD. Used by CI and for local runs.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+TAG=$(awk -F': *' '$1 == "ntfyTag" { print $2 }' cfg.yml)
+CACHE="${NTFY_BUILD_CACHE:-$HOME/.cache/ntfy-android}"
+IMAGE="otium/ntfy-android-builder:$(sha256sum Dockerfile | cut -c1-12)"
+
+docker image inspect "$IMAGE" > /dev/null 2>&1 || docker build -t "$IMAGE" .
+rm -rf build && mkdir -p build/out "$CACHE"
+git -c advice.detachedHead=false clone -q --depth 1 --branch "$TAG" https://github.com/binwiederhier/ntfy-android.git build/ntfy
+git -C build/ntfy apply "$PWD"/patches/*.patch
+echo "$OTIUM_RELEASE_KEYSTORE_B64" | base64 -d > build/release.jks
+trap 'rm -f build/release.jks' EXIT
+
+# Reason: the password goes in by name, so it never shows on docker's command line
+docker run --rm -u "$(id -u):$(id -g)" \
+	-v "$PWD/build:/work" -v "$CACHE:/cache" \
+	-e HOME=/cache/home -e GRADLE_USER_HOME=/cache/gradle -e OTIUM_RELEASE_KEYSTORE_PASSWORD \
+	-w /work/ntfy "$IMAGE" bash -euc "
+		./gradlew --console=plain :app:assembleFdroidRelease
+		bt=\$ANDROID_HOME/build-tools/36.0.0
+		\$bt/apksigner sign --ks /work/release.jks --ks-key-alias otium-release --ks-pass env:OTIUM_RELEASE_KEYSTORE_PASSWORD \
+			--out /work/out/io.heckel.ntfy.apk app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk
+		\$bt/apksigner verify /work/out/io.heckel.ntfy.apk
+		\$bt/aapt2 dump badging /work/out/io.heckel.ntfy.apk | grep -oP \"versionCode='\\K[0-9]+\" > /work/out/versionCode
+	"
+echo "built io.heckel.ntfy $TAG versionCode $(cat build/out/versionCode)"

@@ -1,0 +1,94 @@
+From bb8afefe7f19140b1997fb9c2ea90856c7b3861c Mon Sep 17 00:00:00 2001
+From: OTIUM <noreply@otium.run>
+Date: Thu, 10 Dec 2026 19:55:35 -0600
+Subject: [PATCH] Managed configuration: default server (default_base_url)
+
+Lets a device owner / MDM preset the default server via Android's app
+restrictions, e.g. so UnifiedPush registrations use a self-hosted server
+with no taps. Applied at app start and on ACTION_APPLICATION_RESTRICTIONS_CHANGED.
+
+Refs #440
+---
+ app/src/main/AndroidManifest.xml              |  1 +
+ .../java/io/heckel/ntfy/app/Application.kt    | 22 +++++++++++++++++++
+ app/src/main/res/xml/app_restrictions.xml     |  8 +++++++
+ 3 files changed, 31 insertions(+)
+ create mode 100644 app/src/main/res/xml/app_restrictions.xml
+
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 4305b77..67b2149 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -33,6 +33,7 @@
+             android:networkSecurityConfig="@xml/network_security_config"
+             android:localeConfig="@xml/locales_config"
+             android:usesCleartextTraffic="true">
++        <meta-data android:name="android.content.APP_RESTRICTIONS" android:resource="@xml/app_restrictions" />
+ 
+         <!-- Main activity -->
+         <activity
+diff --git a/app/src/main/java/io/heckel/ntfy/app/Application.kt b/app/src/main/java/io/heckel/ntfy/app/Application.kt
+index c77086c..93fe23d 100644
+--- a/app/src/main/java/io/heckel/ntfy/app/Application.kt
++++ b/app/src/main/java/io/heckel/ntfy/app/Application.kt
+@@ -1,8 +1,14 @@
+ package io.heckel.ntfy.app
+ 
+ import android.app.Application
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++import android.content.IntentFilter
++import android.content.RestrictionsManager
+ import android.net.ConnectivityManager
+ import android.net.Network
++import androidx.core.content.ContextCompat
+ import com.google.android.material.color.DynamicColors
+ import io.heckel.ntfy.db.Repository
+ import io.heckel.ntfy.service.SubscriberServiceManager
+@@ -29,6 +35,21 @@ class Application : Application() {
+             DynamicColors.applyToActivitiesIfAvailable(this)
+         }
+         registerNetworkCallback()
++        applyManagedConfig()
++        // System broadcast, so it still arrives with RECEIVER_NOT_EXPORTED
++        ContextCompat.registerReceiver(this, object : BroadcastReceiver() {
++            override fun onReceive(context: Context, intent: Intent) = applyManagedConfig()
++        }, IntentFilter(Intent.ACTION_APPLICATION_RESTRICTIONS_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
++    }
++
++    // Managed configuration from a device owner / MDM wins over the user's default server, see res/xml/app_restrictions.xml
++    private fun applyManagedConfig() {
++        val restrictions = (getSystemService(RESTRICTIONS_SERVICE) as RestrictionsManager).applicationRestrictions
++        val defaultBaseUrl = restrictions.getString(MANAGED_DEFAULT_BASE_URL)
++        if (!defaultBaseUrl.isNullOrBlank() && defaultBaseUrl != repository.getDefaultBaseUrl()) {
++            Log.i(TAG, "Applying managed default server $defaultBaseUrl")
++            repository.setDefaultBaseUrl(defaultBaseUrl)
++        }
+     }
+ 
+     private fun registerNetworkCallback() {
+@@ -70,5 +91,6 @@ class Application : Application() {
+ 
+     companion object {
+         private const val TAG = "NtfyApplication"
++        private const val MANAGED_DEFAULT_BASE_URL = "default_base_url"
+     }
+ }
+diff --git a/app/src/main/res/xml/app_restrictions.xml b/app/src/main/res/xml/app_restrictions.xml
+new file mode 100644
+index 0000000..ff6cb38
+--- /dev/null
++++ b/app/src/main/res/xml/app_restrictions.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Managed configuration (Android Enterprise / device owner): lets an admin preset the default server, e.g. for UnifiedPush -->
++<restrictions xmlns:android="http://schemas.android.com/apk/res/android">
++    <restriction
++        android:key="default_base_url"
++        android:title="@string/settings_general_default_base_url_title"
++        android:restrictionType="string" />
++</restrictions>
+-- 
+2.55.0
+
