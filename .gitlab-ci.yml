@@ -1,6 +1,7 @@
 stages:
   - build
   - publish
+  - mirror
 
 # Tower shell runner: it needs only docker. The build runs in the pinned image from Dockerfile.
 # Signing needs the protected group variables, so pipelines run on main only.
@@ -30,5 +31,17 @@ publish:
     - mv "$INBOX/.io.heckel.ntfy.apk.part" "$INBOX/io.heckel.ntfy.apk"
     - for i in $(seq 60); do python3 published.py "$FDROID_REPO_URL" io.heckel.ntfy "$code" && exit 0; sleep 5; done
     - echo "io.heckel.ntfy $code not in the F-Droid index after 5 min"; exit 1
+  only:
+    - main
+
+mirror:
+  stage: mirror
+  needs: []
+  variables:
+    GIT_STRATEGY: clone
+    GIT_DEPTH: 0
+  script:
+    - git checkout -B main
+    - git push --mirror git@github.com:otium-hq/ntfy-android.git
   only:
     - main
