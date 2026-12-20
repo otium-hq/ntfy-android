@@ -9,7 +9,7 @@ It is upstream's `fdroid` release at the `cfg.yml` tag, plus the patches in `pat
 - `0001-managed-config-default-server.patch` adds Android managed configuration with one key, `default_base_url`.
   - A device owner sets it with `DevicePolicyManager.setApplicationRestrictions`, which is what setup does with `https://ntfy.<owner domain>`.
   - ntfy applies it at app start, and again on `ACTION_APPLICATION_RESTRICTIONS_CHANGED`, so UnifiedPush registrations go to the home's server with no taps.
-  - It has been sent upstream (refs binwiederhier/ntfy#440). When upstream ships it, this repo goes, and setup installs ntfy from f-droid.org.
+  - Upstream PR: [binwiederhier/ntfy-android#214](https://github.com/binwiederhier/ntfy-android/pull/214). Once upstream ships it, setup installs ntfy from f-droid.org and this repo goes.
 
 ## Build
 
