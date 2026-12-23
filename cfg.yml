@@ -1,2 +1,4 @@
 # ntfy-android upstream release to build (the one f-droid.org ships). Bumping it is how a new version ships.
 ntfyTag: v1.25.2
+# Goes up with every change to patches/, back to 1 with a new ntfyTag. Phones only take an update with a higher versionCode.
+patchRevision: 2

@@ -1,0 +1,93 @@
+From f84f28c061d9fbd2025dcaa7e8a8f72b1a232d22 Mon Sep 17 00:00:00 2001
+From: OTIUM <noreply@otium.run>
+Date: Tue, 22 Dec 2026 23:06:36 -0600
+Subject: [PATCH] Managed configuration: login for the default server
+ (default_username, default_password)
+
+Lets a device owner / MDM preset the default server's user next to its URL, so
+UnifiedPush works with no taps on a server that doesn't allow anonymous reads.
+---
+ .../java/io/heckel/ntfy/app/Application.kt    | 25 ++++++++++++++++++-
+ app/src/main/res/xml/app_restrictions.xml     |  8 ++++++
+ 2 files changed, 32 insertions(+), 1 deletion(-)
+
+diff --git a/app/src/main/java/io/heckel/ntfy/app/Application.kt b/app/src/main/java/io/heckel/ntfy/app/Application.kt
+index 93fe23d..c39f13a 100644
+--- a/app/src/main/java/io/heckel/ntfy/app/Application.kt
++++ b/app/src/main/java/io/heckel/ntfy/app/Application.kt
+@@ -11,12 +11,14 @@ import android.net.Network
+ import androidx.core.content.ContextCompat
+ import com.google.android.material.color.DynamicColors
+ import io.heckel.ntfy.db.Repository
++import io.heckel.ntfy.db.User
+ import io.heckel.ntfy.service.SubscriberServiceManager
+ import io.heckel.ntfy.util.Log
+ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.launch
++import kotlinx.coroutines.runBlocking
+ 
+ class Application : Application() {
+     val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+@@ -46,12 +48,31 @@ class Application : Application() {
+     private fun applyManagedConfig() {
+         val restrictions = (getSystemService(RESTRICTIONS_SERVICE) as RestrictionsManager).applicationRestrictions
+         val defaultBaseUrl = restrictions.getString(MANAGED_DEFAULT_BASE_URL)
+-        if (!defaultBaseUrl.isNullOrBlank() && defaultBaseUrl != repository.getDefaultBaseUrl()) {
++        if (defaultBaseUrl.isNullOrBlank()) {
++            return
++        }
++        val username = restrictions.getString(MANAGED_DEFAULT_USERNAME)
++        val password = restrictions.getString(MANAGED_DEFAULT_PASSWORD)
++        if (!username.isNullOrBlank() && !password.isNullOrBlank()) {
++            // Blocking, so that no subscription to the new default server can start without its login
++            runBlocking { applyManagedUser(User(defaultBaseUrl, username, password)) }
++        }
++        if (defaultBaseUrl != repository.getDefaultBaseUrl()) {
+             Log.i(TAG, "Applying managed default server $defaultBaseUrl")
+             repository.setDefaultBaseUrl(defaultBaseUrl)
+         }
+     }
+ 
++    private suspend fun applyManagedUser(user: User) {
++        val existing = repository.getUser(user.baseUrl)
++        if (existing == user) {
++            return
++        }
++        Log.i(TAG, "Applying managed user for ${user.baseUrl}")
++        if (existing == null) repository.addUser(user) else repository.updateUser(user)
++        SubscriberServiceManager.refresh(this) // Reconnect existing subscriptions with the new login
++    }
++
+     private fun registerNetworkCallback() {
+         val connectivityManager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+         connectivityManager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+@@ -92,5 +113,7 @@ class Application : Application() {
+     companion object {
+         private const val TAG = "NtfyApplication"
+         private const val MANAGED_DEFAULT_BASE_URL = "default_base_url"
++        private const val MANAGED_DEFAULT_USERNAME = "default_username"
++        private const val MANAGED_DEFAULT_PASSWORD = "default_password"
+     }
+ }
+diff --git a/app/src/main/res/xml/app_restrictions.xml b/app/src/main/res/xml/app_restrictions.xml
+index ff6cb38..046b51e 100644
+--- a/app/src/main/res/xml/app_restrictions.xml
++++ b/app/src/main/res/xml/app_restrictions.xml
+@@ -5,4 +5,12 @@
+         android:key="default_base_url"
+         android:title="@string/settings_general_default_base_url_title"
+         android:restrictionType="string" />
++    <restriction
++        android:key="default_username"
++        android:title="@string/user_dialog_username_hint"
++        android:restrictionType="string" />
++    <restriction
++        android:key="default_password"
++        android:title="@string/user_dialog_password_hint_add"
++        android:restrictionType="string" />
+ </restrictions>
+-- 
+2.55.0
+
