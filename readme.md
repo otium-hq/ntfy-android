@@ -18,6 +18,9 @@ It is upstream's `fdroid` release at the `cfg.yml` tag, plus the patches in `pat
   - ntfy's own 77 s timeout only counts time the phone is awake. An alarm checks every 5 minutes instead, so a dead connection is replaced after about 6.5 minutes at most, if the network works.
   - Needs the battery optimization exemption that setup asks for; without it, Android holds the alarm back in deep sleep.
   - Covers ntfy's default connection type (JSON stream), not WebSocket.
+- `0004-wake-lock-while-raising-app.patch` keeps the phone awake while ntfy starts a closed app to hand it a UnifiedPush message.
+  - Without it the phone can fall asleep in between, and the message waits.
+  - By Alex, unmerged upstream PR: [binwiederhier/ntfy-android#205](https://github.com/binwiederhier/ntfy-android/pull/205). Drop it once a release has it.
 
 ## Build
 
