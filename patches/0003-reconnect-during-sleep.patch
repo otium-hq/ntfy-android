@@ -1,0 +1,163 @@
+From f4a3d9d75f7d9a6fc30783beff89d8fba74ce2b9 Mon Sep 17 00:00:00 2001
+From: OTIUM <noreply@otium.run>
+Date: Thu, 24 Dec 2026 12:12:20 -0600
+Subject: [PATCH] Reconnect dead connections while the device sleeps
+
+Read timeouts and coroutine delays don't advance while the device is suspended,
+so a connection that dies silently can go unnoticed for hours. An alarm now
+checks every 5 minutes, and reconnects if nothing has arrived for longer than
+the read timeout. JSON stream connections only.
+---
+ .../java/io/heckel/ntfy/service/Connection.kt |  3 ++
+ .../io/heckel/ntfy/service/JsonConnection.kt  |  8 +++++
+ .../heckel/ntfy/service/SubscriberService.kt  | 33 +++++++++++++++++++
+ .../main/java/io/heckel/ntfy/util/HttpUtil.kt |  4 ++-
+ 4 files changed, 47 insertions(+), 1 deletion(-)
+
+diff --git a/app/src/main/java/io/heckel/ntfy/service/Connection.kt b/app/src/main/java/io/heckel/ntfy/service/Connection.kt
+index 8319b18..84cdc6b 100644
+--- a/app/src/main/java/io/heckel/ntfy/service/Connection.kt
++++ b/app/src/main/java/io/heckel/ntfy/service/Connection.kt
+@@ -7,6 +7,9 @@ import java.net.ProtocolException
+ interface Connection {
+     fun start()
+     fun close()
++
++    /** True if nothing has been received for too long, counting the time the device was asleep. */
++    fun isStale(): Boolean = false
+ }
+ 
+ /**
+diff --git a/app/src/main/java/io/heckel/ntfy/service/JsonConnection.kt b/app/src/main/java/io/heckel/ntfy/service/JsonConnection.kt
+index a2bea72..89446b4 100644
+--- a/app/src/main/java/io/heckel/ntfy/service/JsonConnection.kt
++++ b/app/src/main/java/io/heckel/ntfy/service/JsonConnection.kt
+@@ -1,5 +1,6 @@
+ package io.heckel.ntfy.service
+ 
++import android.os.SystemClock
+ import io.heckel.ntfy.db.ConnectionState
+ import io.heckel.ntfy.db.Notification
+ import io.heckel.ntfy.db.Repository
+@@ -7,6 +8,7 @@ import io.heckel.ntfy.db.Subscription
+ import io.heckel.ntfy.db.User
+ import io.heckel.ntfy.msg.ApiService
+ import io.heckel.ntfy.msg.NotificationParser
++import io.heckel.ntfy.util.HttpUtil
+ import io.heckel.ntfy.util.Log
+ import io.heckel.ntfy.util.topicUrl
+ import kotlinx.coroutines.CoroutineScope
+@@ -36,6 +38,7 @@ class JsonConnection(
+ 
+     private var errorCount = 0
+     private lateinit var call: Call
++    @Volatile private var lastReceived = SystemClock.elapsedRealtime()
+ 
+     override fun start() {
+         scope.launch {
+@@ -56,6 +59,7 @@ class JsonConnection(
+                     // Blocking read loop: reads JSON lines until connection closes or is cancelled
+                     while (isActive && serviceActive() && !source.exhausted()) {
+                         val line = source.readUtf8Line() ?: break
++                        lastReceived = SystemClock.elapsedRealtime() // Any line counts, incl. server-side keepalive messages
+                         val notificationWithTopic = parser.parseWithTopic(line, subscriptionId = 0, baseUrl = baseUrl)
+                         if (notificationWithTopic != null) {
+                             val topic = notificationWithTopic.topic
+@@ -92,6 +96,10 @@ class JsonConnection(
+         if (this::call.isInitialized) call.cancel()
+     }
+ 
++    override fun isStale(): Boolean {
++        return SystemClock.elapsedRealtime() - lastReceived > HttpUtil.SUBSCRIBER_READ_TIMEOUT_SECONDS * 1000
++    }
++
+     companion object {
+         private const val TAG = "NtfyJsonConnection"
+         private val RETRY_SECONDS = listOf(5, 10, 15, 20, 30, 45, 60, 120)
+diff --git a/app/src/main/java/io/heckel/ntfy/service/SubscriberService.kt b/app/src/main/java/io/heckel/ntfy/service/SubscriberService.kt
+index 6114e91..8cc3549 100644
+--- a/app/src/main/java/io/heckel/ntfy/service/SubscriberService.kt
++++ b/app/src/main/java/io/heckel/ntfy/service/SubscriberService.kt
+@@ -74,6 +74,8 @@ class SubscriberService : Service() {
+     private val connections = ConcurrentHashMap<ConnectionId, Connection>()
+     private var notificationManager: NotificationManager? = null
+     private var serviceNotification: Notification? = null
++    private val alarmManager by lazy { getSystemService(ALARM_SERVICE) as AlarmManager }
++    private val connectionCheckListener = AlarmManager.OnAlarmListener { checkConnections() }
+     private val refreshMutex = Mutex() // Ensure refreshConnections() is only run one at a time
+ 
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+@@ -164,10 +166,38 @@ class SubscriberService : Service() {
+             newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+         }
+         refreshConnections()
++        scheduleConnectionCheck()
++    }
++
++    /**
++     * Timeouts and delays inside the app stop while the device sleeps, so a connection that dies during
++     * sleep can go unnoticed for hours. This alarm wakes the device to look. Doze only lets it through if the
++     * app is exempt from battery optimization; the listener variant needs no exact alarm permission.
++     */
++    private fun scheduleConnectionCheck() {
++        alarmManager.setExact(
++            AlarmManager.ELAPSED_REALTIME_WAKEUP,
++            SystemClock.elapsedRealtime() + CONNECTION_CHECK_INTERVAL_MILLIS,
++            CONNECTION_CHECK_TAG,
++            connectionCheckListener,
++            null
++        )
++    }
++
++    private fun checkConnections() {
++        if (!isServiceStarted) return
++        scheduleConnectionCheck() // First, so that a failed reconnect is always tried again
++        val stale = connections.filterValues { it.isStale() }.keys
++        if (stale.isEmpty() && (connections.isNotEmpty() || !isNetworkAvailable(this))) return
++        Log.d(TAG, "Connection check: ${stale.size} stale, ${connections.size} total, reconnecting")
++        wakeLock?.acquire(RECONNECT_WAKELOCK_TIMEOUT_MILLIS)
++        stale.forEach { repository.incrementConnectionForceReconnectVersion(it.baseUrl) }
++        refreshConnections() // Not via SubscriberServiceManager, its work is held back while the device sleeps
+     }
+ 
+     private fun stopService() {
+         Log.d(TAG, "Stopping the foreground service")
++        alarmManager.cancel(connectionCheckListener)
+ 
+         // Cancelling all remaining jobs and open HTTP calls
+         connections.values.forEach { connection -> connection.close() }
+@@ -567,6 +597,9 @@ class SubscriberService : Service() {
+         private const val NOTIFICATION_GROUP_ID = "io.heckel.ntfy.NOTIFICATION_GROUP_SERVICE"
+         private const val NOTIFICATION_SERVICE_ID = 2586
+         private const val NOTIFICATION_RECEIVED_WAKELOCK_TIMEOUT_MILLIS = 10 * 60 * 1000L /*10 minutes*/
++        private const val CONNECTION_CHECK_TAG = "NtfyConnectionCheck"
++        private const val CONNECTION_CHECK_INTERVAL_MILLIS = 5 * 60 * 1000L /*5 minutes*/
++        private const val RECONNECT_WAKELOCK_TIMEOUT_MILLIS = 30 * 1000L /*30 seconds*/
+ 
+         const val NOTIFICATION_CONNECTION_ALERT_ID = 2587
+         private const val CONNECTION_ALERT_SNOOZE_SHORT_HOURS = 1
+diff --git a/app/src/main/java/io/heckel/ntfy/util/HttpUtil.kt b/app/src/main/java/io/heckel/ntfy/util/HttpUtil.kt
+index 303edfe..0522ad7 100644
+--- a/app/src/main/java/io/heckel/ntfy/util/HttpUtil.kt
++++ b/app/src/main/java/io/heckel/ntfy/util/HttpUtil.kt
+@@ -16,6 +16,8 @@ import java.util.concurrent.TimeUnit
+  * All clients are configured with SSL/TLS settings from CertUtil for custom certificate support.
+  */
+ object HttpUtil {
++    const val SUBSCRIBER_READ_TIMEOUT_SECONDS = 77L // Server-side keepalive messages come every 45 seconds
++
+     val USER_AGENT = "ntfy/${BuildConfig.VERSION_NAME} (${BuildConfig.FLAVOR}; Android ${Build.VERSION.RELEASE}; SDK ${Build.VERSION.SDK_INT})"
+ 
+     /**
+@@ -40,7 +42,7 @@ object HttpUtil {
+      */
+     suspend fun subscriberClient(context: Context, baseUrl: String): OkHttpClient {
+         return emptyClientBuilder(context, baseUrl)
+-            .readTimeout(77, TimeUnit.SECONDS) // Long enough to allow for server-side keepalive messages
++            .readTimeout(SUBSCRIBER_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS) // Long enough to allow for server-side keepalive messages
+             .build()
+     }
+ 
+-- 
+2.55.0
+
