@@ -17,6 +17,15 @@ git -C build/ntfy apply "$PWD"/patches/*.patch
 UPSTREAM_CODE=$(awk '$1 == "versionCode" { print $2 }' build/ntfy/app/build.gradle)
 CODE=$((UPSTREAM_CODE * 100 + REVISION))
 sed -i "s/versionCode $UPSTREAM_CODE\$/versionCode $CODE/" build/ntfy/app/build.gradle
+# Reason: upstream's Apache-2.0 asks for its text in what we ship, and a notice in every file we changed
+mkdir -p build/ntfy/app/src/main/assets && cp build/ntfy/LICENSE build/ntfy/app/src/main/assets/LICENSE-ntfy
+NOTICE="Changed by OTIUM, see https://github.com/otium-hq/ntfy-android"
+git -C build/ntfy diff --name-only | while read -r file; do
+	case "$file" in
+		*.xml) sed -i "0,/^<[a-z]/s|^<[a-z]|<!-- $NOTICE -->\n&|" "build/ntfy/$file" ;;
+		*) sed -i "1i // $NOTICE" "build/ntfy/$file" ;;
+	esac
+done
 echo "$OTIUM_RELEASE_KEYSTORE_B64" | base64 -d > build/release.jks
 trap 'rm -f build/release.jks' EXIT
 

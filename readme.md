@@ -21,6 +21,8 @@ It is upstream's `fdroid` release at the `cfg.yml` tag, plus the patches in `pat
 - `0004-wake-lock-while-raising-app.patch` keeps the phone awake while ntfy starts a closed app to hand it a UnifiedPush message.
   - Without it the phone can fall asleep in between, and the message waits.
   - By Alex, unmerged upstream PR: [binwiederhier/ntfy-android#205](https://github.com/binwiederhier/ntfy-android/pull/205). Drop it once a release has it.
+- `0005-restart-after-update.patch` starts ntfy again after it's updated.
+  - Android stops an app when it replaces it; without this, no messages arrive until ntfy's next background job or until someone opens it.
 
 ## Build
 
@@ -29,3 +31,10 @@ OTIUM_RELEASE_KEYSTORE_B64=… OTIUM_RELEASE_KEYSTORE_PASSWORD=… ./build.sh
 ```
 
 The APK and its versionCode (upstream's × 100 + `patchRevision`) land in `build/out/`. Bump `patchRevision` with every change to `patches/`. CI builds and publishes from `main`.
+
+## License
+
+- ntfy-android is by Philipp C. Heckel, under Apache-2.0: `LICENSE-ntfy`.
+- OTIUM's own work here, the patches included, is under AGPL-3.0: `LICENSE`.
+  - `0004` is Alex's, taken from upstream's PR, and stays under Apache-2.0.
+- The build puts `LICENSE-ntfy` in the APK, and a notice at the top of every upstream file it changes.
