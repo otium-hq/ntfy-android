@@ -6,6 +6,8 @@ cd "$(dirname "$0")"
 
 TAG=$(awk -F': *' '$1 == "ntfyTag" { print $2 }' cfg.yml)
 REVISION=$(awk -F': *' '$1 == "patchRevision" { print $2 }' cfg.yml)
+# Reason: f-droid.org has io.heckel.ntfy too, and F-Droid only updates an app from its highest-ranked repo, never ours
+APP_ID=run.otium.ntfy
 CACHE="${NTFY_BUILD_CACHE:-$HOME/.cache/ntfy-android}"
 IMAGE="otium/ntfy-android-builder:$(sha256sum Dockerfile | cut -c1-12)"
 
@@ -17,6 +19,7 @@ git -C build/ntfy apply "$PWD"/patches/*.patch
 UPSTREAM_CODE=$(awk '$1 == "versionCode" { print $2 }' build/ntfy/app/build.gradle)
 CODE=$((UPSTREAM_CODE * 100 + REVISION))
 sed -i "s/versionCode $UPSTREAM_CODE\$/versionCode $CODE/" build/ntfy/app/build.gradle
+sed -i "s/applicationId \"io.heckel.ntfy\"\$/applicationId \"$APP_ID\"/" build/ntfy/app/build.gradle
 # Reason: upstream's Apache-2.0 asks for its text in what we ship, and a notice in every file we changed
 mkdir -p build/ntfy/app/src/main/assets && cp build/ntfy/LICENSE build/ntfy/app/src/main/assets/LICENSE-ntfy
 NOTICE="Changed by OTIUM, see https://github.com/otium-hq/ntfy-android"
@@ -37,9 +40,10 @@ docker run --rm -u "$(id -u):$(id -g)" \
 		./gradlew --console=plain :app:assembleFdroidRelease
 		bt=\$ANDROID_HOME/build-tools/36.0.0
 		\$bt/apksigner sign --ks /work/release.jks --ks-key-alias otium-release --ks-pass env:OTIUM_RELEASE_KEYSTORE_PASSWORD \
-			--out /work/out/io.heckel.ntfy.apk app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk
-		\$bt/apksigner verify /work/out/io.heckel.ntfy.apk
-		\$bt/aapt2 dump badging /work/out/io.heckel.ntfy.apk | grep -oP \"versionCode='\\K[0-9]+\" > /work/out/versionCode
+			--out /work/out/$APP_ID.apk app/build/outputs/apk/fdroid/release/app-fdroid-release-unsigned.apk
+		\$bt/apksigner verify /work/out/$APP_ID.apk
+		\$bt/aapt2 dump badging /work/out/$APP_ID.apk > /work/badging
 	"
-[ "$(cat build/out/versionCode)" = "$CODE" ] || { echo "versionCode is $(cat build/out/versionCode), not $CODE"; exit 1; }
-echo "built io.heckel.ntfy $TAG versionCode $(cat build/out/versionCode)"
+grep -q "^package: name='$APP_ID' versionCode='$CODE' " build/badging || { echo "not $APP_ID $CODE but: $(head -1 build/badging)"; exit 1; }
+echo "$CODE" > build/out/versionCode
+echo "built $APP_ID $TAG versionCode $CODE"

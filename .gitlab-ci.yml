@@ -25,12 +25,12 @@ publish:
     INBOX: /srv/fdroid/inbox
   script:
     - code=$(cat build/out/versionCode)
-    - if python3 published.py "$FDROID_REPO_URL" io.heckel.ntfy "$code"; then echo "io.heckel.ntfy $code already published"; exit 0; fi
+    - if python3 published.py "$FDROID_REPO_URL" run.otium.ntfy "$code"; then echo "run.otium.ntfy $code already published"; exit 0; fi
     # Reason: the watcher ignores dotfiles, so the rename is what publishes a complete file
-    - cp build/out/io.heckel.ntfy.apk "$INBOX/.io.heckel.ntfy.apk.part"
-    - mv "$INBOX/.io.heckel.ntfy.apk.part" "$INBOX/io.heckel.ntfy.apk"
-    - for i in $(seq 60); do python3 published.py "$FDROID_REPO_URL" io.heckel.ntfy "$code" && exit 0; sleep 5; done
-    - echo "io.heckel.ntfy $code not in the F-Droid index after 5 min"; exit 1
+    - cp build/out/run.otium.ntfy.apk "$INBOX/.run.otium.ntfy.apk.part"
+    - mv "$INBOX/.run.otium.ntfy.apk.part" "$INBOX/run.otium.ntfy.apk"
+    - for i in $(seq 60); do python3 published.py "$FDROID_REPO_URL" run.otium.ntfy "$code" && exit 0; sleep 5; done
+    - echo "run.otium.ntfy $code not in the F-Droid index after 5 min"; exit 1
   only:
     - main
 

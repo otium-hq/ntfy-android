@@ -4,6 +4,8 @@ OTIUM's build of [ntfy-android](https://github.com/binwiederhier/ntfy-android), 
 
 It is upstream's `fdroid` release at the `cfg.yml` tag, plus the patches in `patches/`, signed with the OTIUM release key and published to the OTIUM F-Droid repo.
 
+Its app ID is `run.otium.ntfy`; the name on the phone stays ntfy. f-droid.org has upstream's `io.heckel.ntfy`, and F-Droid takes an app's updates only from its highest-ranked repo, which is never ours.
+
 ## Patches
 
 - `0001-managed-config-default-server.patch` adds Android managed configuration with one key, `default_base_url`.
